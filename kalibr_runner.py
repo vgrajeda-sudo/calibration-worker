@@ -241,14 +241,16 @@ if command -v roscore >/dev/null 2>&1; then
   sleep 4
 fi
 
-kalibr_calibrate_cameras \
-  --bag rec.bag \
-  --topics ${TOPICS} \
-  --models ${MODELS} \
-  --target target.yaml \
-  --dont-show-report > cams.log 2>&1
-CAM_RC=$?
-echo "kalibr_calibrate_cameras exit ${CAM_RC}"
+if [ "${SKIP_CAMERAS:-0}" != "1" ]; then
+  kalibr_calibrate_cameras \
+    --bag rec.bag \
+    --topics ${TOPICS} \
+    --models ${MODELS} \
+    --target target.yaml \
+    --dont-show-report > cams.log 2>&1
+  CAM_RC=$?
+  echo "kalibr_calibrate_cameras exit ${CAM_RC}"
+fi
 
 if [ ! -f camchain-rec.yaml ]; then
   exit 1
@@ -278,6 +280,8 @@ def run_kalibr(
     on_tick=None,
     cancel_check=None,
     kalibr_procs: str | None = None,
+    skip_cameras: bool = False,
+    keep_bag: bool = False,
 ) -> tuple[int, bool, Path]:
     script = work / "run_kalibr.sh"
     topics = "/cam0/image_raw /cam1/image_raw" if stereo else "/cam0/image_raw"
@@ -288,12 +292,13 @@ def run_kalibr(
         {
             "TOPICS": topics,
             "MODELS": models,
+            "SKIP_CAMERAS": "1" if skip_cameras else "0",
             "KALIBR_PROCS": str(kalibr_procs or os.environ.get("KALIBR_PROCS", "3")),
             "IMUCAM_ARGS": os.environ.get("KALIBR_IMUCAM_ARGS", "--timeoffset-padding 0.1"),
             "MPLBACKEND": "Agg",
         }
     )
-    log_path = work / "kalibr.log"
+    log_path = work / ("kalibr_refit.log" if skip_cameras else "kalibr.log")
     rc, timed_out = run_process(
         [_resolve_bash(), str(script)],
         log_path,
@@ -303,11 +308,115 @@ def run_kalibr(
         on_tick=on_tick,
         cancel_check=cancel_check,
     )
+    if not keep_bag:
+        try:
+            (work / "rec.bag").unlink(missing_ok=True)
+        except OSError:
+            pass
+    return rc, timed_out, log_path
+
+
+def refit_mono_and_imu(
+    work: Path,
+    video: Path,
+    root: Path,
+    *,
+    coeffs: int = 2,
+    step: int = 15,
+    timeout: int = DEFAULT_TIMEOUT,
+    on_tick=None,
+    cancel_check=None,
+    kalibr_procs: str | None = None,
+) -> tuple[bool, Path, float, str]:
+    """Reajusta intrínsecos mono con menos coeficientes y reejecuta solo la etapa cámara-IMU.
+
+    Usa scripts/refit_intrinsics.py del repo de calibración con el camchain de
+    Kalibr como semilla. La puerta de calidad sigue siendo calibration_qa.py;
+    esta función solo deja un camchain-imucam-rec.yaml nuevo si el refit pudo
+    completar la etapa cámara-IMU.
+    """
+    started = time.monotonic()
+    refit_script = root / "scripts" / "refit_intrinsics.py"
+    refit_yaml = work / "camchain-refit.yaml"
+    refit_log = work / "refit.log"
+    seed_chain = work / "camchain-rec.yaml"
+
+    def fail(log_path: Path, message: str) -> tuple[bool, Path, float, str]:
+        return False, log_path, time.monotonic() - started, message
+
+    if not refit_script.is_file():
+        return fail(refit_log, "falta scripts/refit_intrinsics.py")
+    if not video.is_file():
+        return fail(refit_log, f"falta video para refit: {video}")
+    if not seed_chain.is_file():
+        return fail(refit_log, "falta camchain-rec.yaml de Kalibr para refit")
+
     try:
-        (work / "rec.bag").unlink(missing_ok=True)
+        refit_yaml.unlink(missing_ok=True)
     except OSError:
         pass
-    return rc, timed_out, log_path
+
+    cmd = [
+        sys.executable,
+        str(refit_script),
+        str(video),
+        "--seed",
+        f"{seed_chain}:cam0",
+        "--coeffs",
+        str(coeffs),
+        "--step",
+        str(step),
+        "--output",
+        str(refit_yaml),
+    ]
+    rc, timed_out = run_process(
+        cmd,
+        refit_log,
+        cwd=root,
+        timeout=timeout,
+        on_tick=on_tick,
+        cancel_check=cancel_check,
+    )
+    if rc != 0 or timed_out or not refit_yaml.is_file():
+        detail = tail_text(refit_log, 12, 500)
+        return fail(refit_log, f"refit_intrinsics rc={rc} timeout={timed_out}" + (f": {detail}" if detail else ""))
+
+    try:
+        shutil.copy2(seed_chain, work / "camchain-rec.orig.yaml")
+        shutil.copy2(refit_yaml, seed_chain)
+    except OSError as exc:
+        return fail(refit_log, f"no se pudo preparar camchain refit: {exc}")
+
+    # Borrar las salidas de la primera etapa cámara-IMU para no confundir un
+    # fallo del rerun con el resultado viejo.
+    for name in ("camchain-imucam-rec.yaml", "results-imucam-rec.txt", "imucam.log"):
+        try:
+            (work / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    rc2, timed_out2, log2 = run_kalibr(
+        work,
+        False,
+        timeout=timeout,
+        on_tick=on_tick,
+        cancel_check=cancel_check,
+        kalibr_procs=kalibr_procs,
+        skip_cameras=True,
+        keep_bag=True,
+    )
+    if rc2 != 0 or timed_out2 or not (work / "camchain-imucam-rec.yaml").is_file():
+        try:
+            shutil.copy2(work / "camchain-rec.orig.yaml", seed_chain)
+        except OSError:
+            pass
+        detail = tail_text(work / "imucam.log", 12, 500) or tail_text(log2, 12, 500)
+        return fail(
+            log2,
+            f"kalibr_imu_post_refit rc={rc2} timeout={timed_out2}" + (f": {detail}" if detail else ""),
+        )
+
+    return True, refit_log, time.monotonic() - started, ""
 
 
 def kalibr_failure_reason(work: Path, rc: int, timed_out: bool) -> str:

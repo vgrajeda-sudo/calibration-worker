@@ -35,6 +35,7 @@ from kalibr_runner import (
     kalibr_failure_reason,
     prepare_kalibr_config,
     probe_coverage,
+    refit_mono_and_imu,
     run_kalibr,
     tail_text,
     update_imu_rate,
@@ -42,6 +43,29 @@ from kalibr_runner import (
 from pulsar_types import OUTPUT_FORMATS, decode_input
 
 logger = logging.getLogger(__name__)
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on", "si", "sí")
+
+
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return default
+    return max(minimum, value)
+
+
+def _distortion_only_failure(report: dict[str, Any]) -> bool:
+    issues = [str(issue) for issue in (report.get("issues") or [])]
+    return bool(issues) and all(issue.startswith("distortion breaks at") for issue in issues)
 
 
 class Progress:
@@ -225,6 +249,7 @@ def handler(task: Task) -> dict:
             mode == "stereo",
             on_tick=progress.ticker(24, 78, "Kalibr"),
             cancel_check=task.cancelled,
+            keep_bag=True,
         )
         kalibr_sec = time.monotonic() - t_kalibr
         if rc_k != 0 or timed_out_k or not (work / "camchain-imucam-rec.yaml").is_file():
@@ -318,22 +343,90 @@ def handler(task: Task) -> dict:
                 kalibr_image=kalibr_image,
             )
             return _write_outputs(task, result, None)
-        convert_sec = time.monotonic() - t_convert
-
         if coverage_errors:
             report.setdefault("issues", []).extend(coverage_errors)
             report["passed"] = False
 
+        refit_attempted = False
+        refit_sec = 0.0
+        refit_info: dict[str, Any] = {}
+        if (
+            mode == "mono"
+            and not report.get("passed")
+            and _distortion_only_failure(report)
+            and _env_bool("CALIBRATION_REFIT_ENABLED", True)
+        ):
+            refit_attempted = True
+            refit_coeffs = _env_int("CALIBRATION_REFIT_COEFFS", 2, 1)
+            refit_step = _env_int("CALIBRATION_REFIT_STEP", 15, 1)
+            progress.update(88, "refit de distorsión")
+            ok_refit, refit_log, refit_sec, refit_err = refit_mono_and_imu(
+                work,
+                work / "recording.mp4",
+                root,
+                coeffs=refit_coeffs,
+                step=refit_step,
+                on_tick=progress.ticker(88, 95, "refit"),
+                cancel_check=task.cancelled,
+            )
+            if ok_refit:
+                stats = parse_reproj_stats(
+                    _read_text(work / "results-imucam-rec.txt"),
+                    _read_text(work / "imucam.log"),
+                )
+                frames_used = parse_frames_used(
+                    _read_text(work / "imucam.log"),
+                    _read_text(work / "cams.log"),
+                )
+                try:
+                    cal_refit, report_refit = convert_and_gate(
+                        root,
+                        stem,
+                        mode,
+                        stats,
+                        coverage_by_cam,
+                        frames_used=frames_used,
+                        device_id_override=options["device_id"],
+                    )
+                    calibration_doc, report = cal_refit, report_refit
+                    refit_info = {
+                        "refit_attempted": True,
+                        "refit_used": True,
+                        "refit_sec": round(refit_sec, 2),
+                        "refit_coeffs": refit_coeffs,
+                    }
+                except Exception as exc:  # noqa: BLE001
+                    refit_info = {
+                        "refit_attempted": True,
+                        "refit_used": False,
+                        "refit_sec": round(refit_sec, 2),
+                        "refit_error": f"conversion_post_refit_fallo: {exc}"[:500],
+                    }
+            else:
+                refit_info = {
+                    "refit_attempted": True,
+                    "refit_used": False,
+                    "refit_sec": round(refit_sec, 2),
+                    "refit_error": (refit_err or "refit_fallo")[:500],
+                }
+            report.setdefault("metrics", {}).update(refit_info)
+
+        convert_sec = time.monotonic() - t_convert
+
+        timing = {
+            "export_sec": round(export_sec, 2),
+            "kalibr_sec": round(kalibr_sec, 2),
+            "coverage_sec": round(coverage_sec, 2),
+            "convert_sec": round(convert_sec, 2),
+            "total_sec": round(time.monotonic() - started, 2),
+        }
+        if refit_attempted:
+            timing["refit_sec"] = round(refit_sec, 2)
+
         result = finalize_result(
             report,
             thresholds,
-            timing={
-                "export_sec": round(export_sec, 2),
-                "kalibr_sec": round(kalibr_sec, 2),
-                "coverage_sec": round(coverage_sec, 2),
-                "convert_sec": round(convert_sec, 2),
-                "total_sec": round(time.monotonic() - started, 2),
-            },
+            timing=timing,
             kalibr_image=kalibr_image,
         )
 
