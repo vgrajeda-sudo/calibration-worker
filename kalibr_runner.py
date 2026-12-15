@@ -193,7 +193,9 @@ def export_to_rosbag(
 
 
 KALIBR_SCRIPT = r"""#!/usr/bin/env bash
-set -u
+# No usar `set -u`: los setup.bash de ROS/Kalibr referencian variables opcionales
+# y abortan el script antes de lanzar Kalibr.
+set -o pipefail
 
 if [ -f /opt/ros/kinetic/setup.bash ]; then
   source /opt/ros/kinetic/setup.bash
@@ -313,9 +315,9 @@ def kalibr_failure_reason(work: Path, rc: int, timed_out: bool) -> str:
         tail = tail_text(work / "cams.log", 8, 400) or tail_text(work / "kalibr.log", 8, 400)
         return "kalibr_timeout" + (f": {tail}" if tail else "")
     if not (work / "camchain-rec.yaml").is_file():
-        tail = tail_text(work / "cams.log", 12, 500)
+        tail = tail_text(work / "cams.log", 12, 500) or tail_text(work / "kalibr.log", 12, 500)
         return "kalibr_camaras_fallo" + (f": {tail}" if tail else f" (rc={rc})")
-    tail = tail_text(work / "imucam.log", 12, 500)
+    tail = tail_text(work / "imucam.log", 12, 500) or tail_text(work / "kalibr.log", 12, 500)
     return "kalibr_imu_camara_fallo" + (f": {tail}" if tail else f" (rc={rc})")
 
 
