@@ -39,26 +39,33 @@ RUN set -eux; \
 WORKDIR /app
 
 COPY requirements.txt ./
-COPY scripts/install_pulsar_sdk.py /app/scripts/install_pulsar_sdk.py
+COPY scripts/ /app/scripts/
 
-# pulsar-workersdk vive en el repo privado nurvai-ai/pulsar-sdk.
+# pulsar-workersdk y el repo de calibración viven en repos privados de nurvai-ai.
 # El token se pasa como BuildKit secret (nunca queda horneado en la imagen):
 #   DOCKER_BUILDKIT=1 docker build --secret id=github_token,src=token.txt -t calibration-worker .
 ARG PULSAR_SDK_REPO=nurvai-ai/pulsar-sdk
 ARG PULSAR_SDK_REF=f58106a0b5d958536123631a515c954258f6b642
+ARG CALIBRATION_REPO=nurvai-ai/calibration-estimate-camera-kalibr
+ARG CALIBRATION_REPO_REF=e698b9c058f143127e5eafa24ec19fc6e3f7fe2a
 ENV PULSAR_SDK_REPO=${PULSAR_SDK_REPO}
 ENV PULSAR_SDK_REF=${PULSAR_SDK_REF}
+ENV CALIBRATION_REPO=${CALIBRATION_REPO}
+ENV CALIBRATION_REPO_REF=${CALIBRATION_REPO_REF}
 
 RUN --mount=type=secret,id=github_token,required=true \
     set -eux; \
     python3 -m pip install --no-cache-dir --upgrade pip; \
     python3 -m pip install --no-cache-dir --requirement requirements.txt; \
     python3 /app/scripts/install_pulsar_sdk.py; \
-    python3 -c "import pulsar_workersdk, av, cv2, rosbags, yaml, jsonschema; print('Python + pulsar_workersdk OK')"
+    python3 /app/scripts/install_calibration_repo.py; \
+    CALIBRATION_REPO_ROOT=/opt/calibration python3 -c "import sys; sys.path.insert(0, '/opt/calibration'); sys.path.insert(0, '/opt/calibration/scripts'); import calibration_qa, trinet_to_rosbag; import pulsar_workersdk, av, cv2, rosbags, yaml, jsonschema; print('Kalibr + Python + pulsar_workersdk OK')"
+
+ENV CALIBRATION_REPO_ROOT=/opt/calibration
 
 COPY . .
 
 ARG BUILD_ID
 ENV WORKER_BUILD_ID=${BUILD_ID}
 
-CMD ["bash"]
+ENTRYPOINT ["python3", "/app/pulsar_worker.py"]

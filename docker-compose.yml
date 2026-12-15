@@ -1,0 +1,27 @@
+# Worker camera_calibration para Pulsar.
+# Uso: cp .env.example .env && editar .env && docker compose up -d
+services:
+  camera_calibration:
+    image: ${CALIBRATION_WORKER_IMAGE:-calibration-worker:latest}
+    container_name: camera-calibration
+    restart: unless-stopped
+    ports:
+      - "${WORKER_PORT_HOST:-50052}:50052"
+    user: "${PULSAR_SHARED_VOLUME_UID:-0}:${PULSAR_SHARED_VOLUME_GID:-0}"
+    volumes:
+      - "${PULSAR_SHARED_VOLUME_HOST_PATH:-/pulsar/shared}:/pulsar/shared"
+    environment:
+      WORKER_TYPE: camera_calibration
+      WORKER_PORT: ":50052"
+      WORKER_ADDR: "${WORKER_ADDR:?define WORKER_ADDR (ej. 10.0.0.25:50052)}"
+      ORCHESTRATOR_ADDR: "${ORCHESTRATOR_ADDR:?define ORCHESTRATOR_ADDR (ej. 62.238.100.170:50061)}"
+      WORKER_TOKEN: "${WORKER_TOKEN:-}"
+      PULSAR_SHARED_VOLUME_ROOT: /pulsar/shared
+      NODE_ID: "${NODE_ID:-camera-calibration-1}"
+      COMPUTE_SOURCE: "${COMPUTE_SOURCE:-}"
+      WORKER_BUILD_ID: "${WORKER_BUILD_ID:-}"
+      WORKER_MAX_CONCURRENCY: "1"
+      KALIBR_PROCS: "${KALIBR_PROCS:-3}"
+      KALIBR_TIMEOUT_SEC: "${KALIBR_TIMEOUT_SEC:-3600}"
+      CALIBRATION_REPO_ROOT: /opt/calibration
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"

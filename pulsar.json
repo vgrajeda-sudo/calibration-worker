@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "code": "camera_calibration",
+  "name": "Camera Calibration (Kalibr)",
+  "description": "Calibra cámaras Trinet mono o stereo usando Kalibr (intrínsecos, cámara-IMU y, en stereo, extrínsecos entre cámaras) y aplica la puerta de calidad de calibration_qa.py. Soporta capturas Trinet .mp4 + .imu + .vts.",
+  "outputDirectory": "camera_calibration",
+  "metadataKey": "camera_calibration",
+  "cacheable": true,
+  "inputs": [
+    {
+      "name": "video_path",
+      "type": "file",
+      "format": "mp4",
+      "required": false,
+      "description": "Video .mp4 de la cámara mono, o del ojo izquierdo (_L) en capturas stereo."
+    },
+    {
+      "name": "video_left_path",
+      "type": "file",
+      "format": "mp4",
+      "required": false,
+      "description": "Video .mp4 del ojo izquierdo (_L) en capturas stereo. Alternativa a video_path cuando el pipeline stereo lo mapea con otro nombre."
+    },
+    {
+      "name": "video_right_path",
+      "type": "file",
+      "format": "mp4",
+      "required": false,
+      "description": "Video .mp4 del ojo derecho (_R) en capturas stereo."
+    },
+    {
+      "name": "imu_path",
+      "type": "file",
+      "format": "imu",
+      "required": true,
+      "description": "Sidecar .imu de la grabación Trinet (cabecera con device_id y muestras inerciales)."
+    },
+    {
+      "name": "vts_path",
+      "type": "file",
+      "format": "vts",
+      "required": true,
+      "description": "Sidecar .vts de la grabación Trinet (timestamps y readout por frame)."
+    },
+    {
+      "name": "metadata_path",
+      "type": "file",
+      "format": "json",
+      "required": false,
+      "description": "Sidecar .metadata.json opcional de la captura."
+    },
+    {
+      "name": "cam_fps",
+      "type": "number",
+      "required": false,
+      "description": "FPS de muestreo para exportar el rosbag a Kalibr (default 6)."
+    },
+    {
+      "name": "coverage_step",
+      "type": "number",
+      "required": false,
+      "description": "Analizar 1 de cada N frames para calcular cobertura del AprilGrid (default 5)."
+    },
+    {
+      "name": "max_gyro",
+      "type": "number",
+      "required": false,
+      "description": "Opcional: conservar solo frames con velocidad angular <= max_gyro rad/s."
+    },
+    {
+      "name": "device_id",
+      "type": "string",
+      "required": false,
+      "description": "Opcional: override del device_id si el .imu no lo trae en cabecera."
+    }
+  ],
+  "outputs": [
+    {
+      "name": "calibration_result",
+      "type": "file",
+      "format": "json",
+      "required": true,
+      "description": "calibration_result.json: passed, metrics, thresholds, issues, failure_reason, quality_tier y scope."
+    },
+    {
+      "name": "calibration_json",
+      "type": "file",
+      "format": "json",
+      "required": false,
+      "deliverable": true,
+      "description": "calibration.json: calibración Trinet válida (mono o stereo schema). Solo se escribe si pasó la puerta de calidad."
+    },
+    {
+      "name": "passed",
+      "type": "boolean",
+      "required": true,
+      "metadata": true,
+      "description": "true si la calibración pasó calibration_qa.py y se escribió calibration.json."
+    },
+    {
+      "name": "quality_tier",
+      "type": "string",
+      "required": false,
+      "metadata": true,
+      "description": "perfect (umbrales estrictos del watcher) o review (pasa la puerta del repo, pero no los umbrales estrictos)."
+    },
+    {
+      "name": "scope",
+      "type": "string",
+      "required": false,
+      "metadata": true,
+      "description": "mono o stereo."
+    },
+    {
+      "name": "reprojection_rms_px",
+      "type": "number",
+      "required": false,
+      "metadata": true,
+      "description": "Error de reproyección medio (mono) o el peor por cámara (stereo), en píxeles."
+    },
+    {
+      "name": "reprojection_median_px",
+      "type": "number",
+      "required": false,
+      "metadata": true,
+      "description": "Mediana de reproyección (mono) o la peor por cámara (stereo), en píxeles."
+    },
+    {
+      "name": "coverage_grid_pct",
+      "type": "number",
+      "required": false,
+      "metadata": true,
+      "description": "Porcentaje de celdas de la rejilla 12x7 con etiquetas detectadas (mono); en stereo, el mínimo entre cámaras."
+    },
+    {
+      "name": "distortion_ok",
+      "type": "boolean",
+      "required": false,
+      "metadata": true,
+      "description": "Validez de la curva KB: monótona y cubriendo la esquina más lejana."
+    },
+    {
+      "name": "failure_reason",
+      "type": "string",
+      "required": false,
+      "metadata": true,
+      "description": "Motivo corto cuando passed=false."
+    }
+  ]
+}
