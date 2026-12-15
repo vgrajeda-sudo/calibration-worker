@@ -1,8 +1,9 @@
 # Dependencias del worker de calibración (se instalan sobre Python 3.11)
 # Las dependencias de pulsar-workersdk se instalan al instalar el paquete.
-numpy>=1.26,<3
+# Pins compatibles con manylinux2014 (Ubuntu 16.04 / glibc 2.23 del base Kalibr).
+numpy>=1.26,<2.3
 pyyaml>=6,<7
 jsonschema>=4.10,<5
-av>=12,<20
+av>=12,<15
 rosbags>=0.10,<0.12
 opencv-python-headless>=4.8,<6
