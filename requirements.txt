@@ -8,3 +8,7 @@ av==14.2.0
 rosbags>=0.10,<0.12
 apsw==3.50.1.0
 opencv-python-headless>=4.8,<6
+# Compatible con pulsar-workersdk 0.9.0 (LoggingHandler sigue en sdk._logs).
+opentelemetry-sdk==1.45.3
+opentelemetry-exporter-otlp-proto-grpc==1.45.3
+opentelemetry-instrumentation-grpc==0.66b3
